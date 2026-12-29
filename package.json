@@ -1,0 +1,37 @@
+{
+  "name": "agam-lms-autopilot",
+  "version": "1.0.0",
+  "description": "Single-page autonomous learning dashboard for AGAM LMS — created by KARUPPASAMY M",
+  "author": "KARUPPASAMY M",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/karuppasamy-m02/Ai-Auto_agent.git"
+  },
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --experimental-strip-types server/index.ts",
+    "dev:ui": "vite",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node dist-server/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "lucide-react": "^0.469.0",
+    "playwright-core": "^1.49.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.3",
+    "@types/ws": "^8.5.13",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
