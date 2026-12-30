@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { Pause, Play, Plus, RefreshCw, RotateCcw, Square } from 'lucide-react';
 import { api, connectLiveSocket } from './api';
 import type { DashboardSnapshot, McqQuestion } from './types';
 
@@ -28,6 +28,9 @@ export default function App() {
   const [actionBusy, setActionBusy] = useState(false);
   const [uiError, setUiError] = useState<string | null>(null);
   const [practiceMode, setPracticeMode] = useState(false);
+  const [showAddCourse, setShowAddCourse] = useState(false);
+  const [newCourseUrl, setNewCourseUrl] = useState('');
+  const [newCourseName, setNewCourseName] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -77,7 +80,7 @@ export default function App() {
   const activeVideos = useMemo(() => {
     if (!state) return [];
     const inProg = state.videos.filter((v) => v.status === 'in_progress');
-    if (inProg.length > 0) return inProg.slice(0, 4);
+    if (inProg.length > 0) return inProg.slice(0, 10);
     if (currentVideo) return [currentVideo];
     return [];
   }, [state, currentVideo]);
@@ -87,6 +90,23 @@ export default function App() {
     const list = state.assessments.flatMap((a) => a.questions);
     return practiceMode ? list.filter((q) => !q.reviewed || q.requiresUserAnswer) : list;
   }, [state, practiceMode]);
+
+  const courses = useMemo(() => {
+    if (!state) return [];
+    if (Array.isArray(state.courses) && state.courses.length > 0) return state.courses;
+    return [
+      {
+        id: '51',
+        name: 'SPOKEN ENGLISH',
+        url: 'https://app.agamlms.in/lms/student/#mcs%7C51%7CSPOKEN%20ENGLISH'
+      },
+      {
+        id: '53',
+        name: 'LIFE SKILLS',
+        url: 'https://app.agamlms.in/lms/student/#mcs%7C53%7CLIFE%20SKILLS'
+      }
+    ];
+  }, [state]);
 
   const runAction = async (fn: () => Promise<DashboardSnapshot>) => {
     setActionBusy(true);
@@ -142,6 +162,26 @@ export default function App() {
           ? 'err'
           : '';
 
+  const isCourseActive = (course: { id: string; url: string }) => {
+    if (!state) return false;
+    if (state.courseUrl === course.url) return true;
+    try {
+      return decodeURIComponent(state.courseUrl).includes(`#mcs|${course.id}|`);
+    } catch {
+      return false;
+    }
+  };
+
+  const handleAddCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = newCourseUrl.trim();
+    if (!url) return;
+    await runAction(() => api.addCourse(url, newCourseName.trim() || undefined));
+    setNewCourseUrl('');
+    setNewCourseName('');
+    setShowAddCourse(false);
+  };
+
   return (
     <div className="page">
       {/* HEADER */}
@@ -161,6 +201,70 @@ export default function App() {
           </span>
         </div>
       </header>
+
+      {/* COURSE TAG SELECTOR */}
+      <section className="course-bar" aria-label="Course Selector">
+        <div className="course-bar-row">
+          <span className="course-bar-label">Courses</span>
+          <div className="course-tags">
+            {courses.map((course) => {
+              const active = isCourseActive(course);
+              return (
+                <button
+                  key={course.id}
+                  className={`course-tag ${active ? 'active' : ''}`}
+                  disabled={actionBusy || isRunning || isStopping}
+                  onClick={() => runAction(() => api.switchCourse(course.url, course.name))}
+                  title={course.url}
+                >
+                  {course.name}
+                </button>
+              );
+            })}
+          </div>
+          <div className="course-actions">
+            <button
+              className="btn btn-sm"
+              disabled={actionBusy || isRunning || isStopping}
+              onClick={() => runAction(api.scanCourses)}
+              title="Scan all enrolled courses from https://app.agamlms.in/"
+            >
+              <RefreshCw size={12} /> Scan All
+            </button>
+            <button
+              className="btn btn-sm"
+              disabled={actionBusy || isRunning || isStopping}
+              onClick={() => setShowAddCourse((v) => !v)}
+              title="Add a course URL tag manually"
+            >
+              <Plus size={12} /> Add
+            </button>
+          </div>
+        </div>
+
+        {showAddCourse ? (
+          <form className="add-course-form" onSubmit={handleAddCourse}>
+            <input
+              type="text"
+              className="course-input"
+              placeholder="Course name (optional, auto-detected from URL)"
+              value={newCourseName}
+              onChange={(e) => setNewCourseName(e.target.value)}
+            />
+            <input
+              type="url"
+              className="course-input url"
+              placeholder="https://app.agamlms.in/lms/student/#mcs%7C..."
+              value={newCourseUrl}
+              onChange={(e) => setNewCourseUrl(e.target.value)}
+              required
+            />
+            <button type="submit" className="btn btn-sm btn-primary" disabled={actionBusy}>
+              Save Tag
+            </button>
+          </form>
+        ) : null}
+      </section>
 
       {uiError ? <div className="notice-box error">{uiError}</div> : null}
 
@@ -205,10 +309,10 @@ export default function App() {
           <button
             className="btn"
             disabled={actionBusy || isRunning || isStopping}
-            onClick={() => runAction(() => api.startMulti(4))}
-            title="Opens up to 4 Chrome tabs to play unlocked eligible videos concurrently"
+            onClick={() => runAction(() => api.startMulti(10))}
+            title="Opens up to 10 Chrome tabs to play unlocked eligible videos concurrently"
           >
-            <Play size={14} /> START MULTI (4 TABS)
+            <Play size={14} /> START MULTI (10 TABS)
           </button>
           <button
             className="btn"
@@ -326,7 +430,7 @@ export default function App() {
             {state.videos.length === 0 ? (
               <div className="empty-state">
                 No videos scanned yet. Click START to connect to Chrome, sign in to AGAM LMS, and
-                discover the Spoken English video queue.
+                discover the {state.courseName} video queue.
               </div>
             ) : (
               <div className="list-scroll">

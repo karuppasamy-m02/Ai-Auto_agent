@@ -11,11 +11,12 @@ import {
   pauseActiveVideo,
   scanAssessmentQuestions,
   scanCourseActivities,
+  scanEnrolledCourses,
   startAndApplyPermittedSpeed,
   verifyCompletionIndicator
 } from './lms.js';
-import { LocalStorage, computeStats } from './storage.js';
-import type { ActivityLogEntry, DashboardState, DashboardStats, VideoItem } from './types.js';
+import { LocalStorage, computeStats, mergeCourses } from './storage.js';
+import type { ActivityLogEntry, CourseOption, DashboardState, DashboardStats, VideoItem } from './types.js';
 
 export type StateListener = (payload: { state: DashboardState; stats: DashboardStats }) => void;
 
@@ -96,7 +97,7 @@ export class AutopilotEngine {
       return;
     }
 
-    const safeTabs = Math.max(1, Math.min(4, Math.floor(tabCount) || 1));
+    const safeTabs = Math.max(1, Math.min(10, Math.floor(tabCount) || 1));
     this.stopRequested = false;
     this.paused = false;
     this.runningLoop = true;
@@ -115,10 +116,8 @@ export class AutopilotEngine {
     this.state.currentOperation = 'Paused by user';
     this.log('info', 'Automation paused by user.');
 
-    const page = this.browser.getPage();
-    if (page) {
-      await pauseActiveVideo(page);
-    }
+    const pages = this.browser.getAllPages();
+    await Promise.allSettled(pages.map((p) => pauseActiveVideo(p)));
     this.persistAndEmit();
   }
 
@@ -148,10 +147,8 @@ export class AutopilotEngine {
     this.log('warning', 'Stop requested — shutting down automation.');
     this.persistAndEmit();
 
-    const page = this.browser.getPage();
-    if (page) {
-      await pauseActiveVideo(page);
-    }
+    const pages = this.browser.getAllPages();
+    await Promise.allSettled(pages.map((p) => pauseActiveVideo(p)));
     await this.browser.closeWorkerTabs();
 
     await sleep(300);
@@ -190,6 +187,131 @@ export class AutopilotEngine {
     this.state.logs = [];
     this.state.lastError = null;
     this.persistAndEmit();
+  }
+
+  async switchCourse(courseUrl: string, courseName?: string): Promise<void> {
+    if (!courseUrl.startsWith('https://app.agamlms.in/lms/student/')) {
+      throw new Error('Only AGAM LMS student course URLs are supported.');
+    }
+
+    if (this.runningLoop) {
+      await this.stop();
+    }
+
+    let resolvedName = courseName?.trim();
+    if (!resolvedName) {
+      try {
+        const decoded = decodeURIComponent(courseUrl);
+        const m = decoded.match(/#mcs\|[^|]+\|(.+)$/i);
+        resolvedName = m ? m[1].trim() : 'Selected Course';
+      } catch {
+        resolvedName = 'Selected Course';
+      }
+    }
+
+    this.state.courseUrl = courseUrl;
+    this.state.courseName = resolvedName;
+    this.state.courses = mergeCourses(this.state.courses, [this.parseCourseOption(courseUrl, resolvedName)]);
+    this.state.videos = [];
+    this.state.assessments = [];
+    this.state.currentVideoId = null;
+    this.state.nextVideoId = null;
+    this.state.lastCompletedActivity = null;
+    this.state.reportSummary = null;
+    this.state.lastError = null;
+    this.state.engineStatus = 'IDLE';
+    this.state.currentOperation = `Switched to ${resolvedName} — click START or START MULTI (10 TABS)`;
+    this.log('info', `Switched course to: ${resolvedName}`, courseUrl);
+    this.persistAndEmit();
+  }
+
+  private parseCourseOption(courseUrl: string, courseName?: string): CourseOption {
+    let id = '';
+    let parsedName = courseName?.trim() || '';
+    try {
+      const decoded = decodeURIComponent(courseUrl);
+      const m = decoded.match(/#mcs\|([^|]+)\|([^#?]+)/i);
+      if (m) {
+        id = m[1].trim();
+        if (!parsedName) parsedName = m[2].trim();
+      }
+    } catch {
+      // Fallback below
+    }
+    if (!id) {
+      id = courseUrl.replace(/[^a-zA-Z0-9]/g, '').slice(-10) || 'custom';
+    }
+    if (!parsedName) {
+      parsedName = 'Custom Course';
+    }
+    return { id, name: parsedName, url: courseUrl.trim() };
+  }
+
+  addCourse(courseUrl: string, courseName?: string): void {
+    const trimmed = courseUrl.trim();
+    if (!trimmed.startsWith('https://app.agamlms.in/lms/student/')) {
+      throw new Error('Only AGAM LMS student course URLs are supported.');
+    }
+    const option = this.parseCourseOption(trimmed, courseName);
+    this.state.courses = mergeCourses(this.state.courses, [option]);
+    this.log('success', `Added course tag: ${option.name}`, option.url);
+    this.persistAndEmit();
+  }
+
+  async scanCourses(): Promise<void> {
+    if (this.runningLoop) {
+      throw new Error('Pause or stop the active run before scanning all courses.');
+    }
+
+    this.state.engineStatus = 'SCANNING';
+    this.state.browserStatus = this.browser.isConnected() ? 'CONNECTED' : 'CONNECTING';
+    this.state.currentOperation = 'Scanning enrolled courses from AGAM LMS...';
+    this.log('info', 'Scanning all enrolled courses from https://app.agamlms.in/ ...');
+    this.persistAndEmit();
+
+    try {
+      const page = await this.browser.connect();
+      this.state.browserStatus = 'CONNECTED';
+
+      const prevUrl = page.url();
+      await page.goto('https://app.agamlms.in/lms/student/', {
+        waitUntil: 'domcontentloaded',
+        timeout: 30_000
+      });
+      await sleep(2000);
+
+      const loginCheck = await checkLoginStatus(page);
+      if (!loginCheck.loggedIn) {
+        this.state.loginStatus = loginCheck.needsCaptchaOrSecurity ? 'WAITING_AUTH' : 'LOGGED_OUT';
+        this.state.engineStatus = 'IDLE';
+        this.state.currentOperation = loginCheck.reason;
+        this.log('warning', loginCheck.reason);
+        this.persistAndEmit();
+        return;
+      }
+
+      this.state.loginStatus = 'LOGGED_IN';
+      const found = await scanEnrolledCourses(page);
+      this.state.courses = mergeCourses(this.state.courses, found);
+
+      if (prevUrl && prevUrl.startsWith('https://app.agamlms.in/lms/student/#mcs')) {
+        await page.goto(prevUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => {});
+      }
+
+      this.state.engineStatus = 'IDLE';
+      this.state.currentOperation =
+        found.length > 0
+          ? `Found ${found.length} course(s) on AGAM LMS (${this.state.courses.length} total tags).`
+          : `No extra courses detected on dashboard — showing ${this.state.courses.length} saved tag(s).`;
+      this.log('success', this.state.currentOperation);
+      this.persistAndEmit();
+    } catch (err) {
+      const msg = (err as Error).message || 'Failed to scan courses';
+      this.state.engineStatus = 'IDLE';
+      this.state.currentOperation = `Course scan failed: ${msg}`;
+      this.log('error', msg);
+      this.persistAndEmit();
+    }
   }
 
   async inspectDom(): Promise<unknown> {
@@ -254,10 +376,17 @@ export class AutopilotEngine {
 
       if (this.stopRequested) return;
 
-      // 3. Open the Spoken English course
+      // 3. Opportunistically discover any extra enrolled courses visible on the LMS page
+      const discoveredCourses = await scanEnrolledCourses(page);
+      if (discoveredCourses.length > 0) {
+        this.state.courses = mergeCourses(this.state.courses, discoveredCourses);
+        this.persistAndEmit();
+      }
+
+      // 4. Open the selected course
       this.state.engineStatus = 'SCANNING';
-      this.state.currentOperation = 'Opening Spoken English course...';
-      this.log('info', 'Navigating to Spoken English course.');
+      this.state.currentOperation = `Opening ${this.state.courseName} course...`;
+      this.log('info', `Navigating to ${this.state.courseName} course.`);
       this.persistAndEmit();
 
       await openCourse(page, this.state.courseUrl);
@@ -284,7 +413,7 @@ export class AutopilotEngine {
       );
       this.persistAndEmit();
 
-      // 5. Process videos sequentially (1 tab) or in parallel across up to 4 Chrome tabs
+      // 5. Process videos sequentially (1 tab) or in parallel across up to 10 Chrome tabs
       // Stop spamming locked videos when AGAM LMS enforces a prerequisite assessment gate
       let consecutiveLocked = 0;
       let hitPrerequisiteGate = false;

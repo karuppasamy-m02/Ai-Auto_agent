@@ -42,6 +42,19 @@ export class BrowserManager {
     return this.page;
   }
 
+  getAllPages(): Page[] {
+    const pages: Page[] = [];
+    if (this.page && !this.page.isClosed()) {
+      pages.push(this.page);
+    }
+    for (const tab of this.workerPages) {
+      if (!tab.isClosed()) {
+        pages.push(tab);
+      }
+    }
+    return pages;
+  }
+
   async connect(): Promise<Page> {
     if (this.isConnected() && this.page) {
       return this.page;

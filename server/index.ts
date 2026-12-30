@@ -26,7 +26,7 @@ app.post('/api/control/start', async (_req, res) => {
 
 app.post('/api/control/start-multi', async (req, res) => {
   const { tabs } = (req.body || {}) as { tabs?: number };
-  await engine.start(typeof tabs === 'number' ? tabs : 4);
+  await engine.start(typeof tabs === 'number' ? tabs : 10);
   res.json({ ok: true, ...engine.getSnapshot() });
 });
 
@@ -68,6 +68,49 @@ app.post('/api/assessments/review', (req, res) => {
 app.post('/api/logs/clear', (_req, res) => {
   engine.clearLogs();
   res.json({ ok: true, ...engine.getSnapshot() });
+});
+
+app.post('/api/course/switch', async (req, res) => {
+  try {
+    const { courseUrl, courseName } = (req.body || {}) as {
+      courseUrl?: string;
+      courseName?: string;
+    };
+    if (!courseUrl) {
+      res.status(400).json({ error: 'courseUrl is required' });
+      return;
+    }
+    await engine.switchCourse(courseUrl, courseName);
+    res.json({ ok: true, ...engine.getSnapshot() });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/courses/scan', async (_req, res) => {
+  try {
+    await engine.scanCourses();
+    res.json({ ok: true, ...engine.getSnapshot() });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/courses/add', (req, res) => {
+  try {
+    const { courseUrl, courseName } = (req.body || {}) as {
+      courseUrl?: string;
+      courseName?: string;
+    };
+    if (!courseUrl) {
+      res.status(400).json({ error: 'courseUrl is required' });
+      return;
+    }
+    engine.addCourse(courseUrl, courseName);
+    res.json({ ok: true, ...engine.getSnapshot() });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
 });
 
 app.get('/api/debug/dom', async (_req, res) => {

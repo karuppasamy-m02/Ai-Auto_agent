@@ -1,9 +1,36 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DashboardState, DashboardStats } from './types.js';
+import type { CourseOption, DashboardState, DashboardStats } from './types.js';
 
-export const DEFAULT_COURSE_URL =
-  'https://app.agamlms.in/lms/student/#mcs%7C51%7CSPOKEN%20ENGLISH';
+export const DEFAULT_COURSES: CourseOption[] = [
+  {
+    id: '51',
+    name: 'SPOKEN ENGLISH',
+    url: 'https://app.agamlms.in/lms/student/#mcs%7C51%7CSPOKEN%20ENGLISH'
+  },
+  {
+    id: '53',
+    name: 'LIFE SKILLS',
+    url: 'https://app.agamlms.in/lms/student/#mcs%7C53%7CLIFE%20SKILLS'
+  }
+];
+
+export const DEFAULT_COURSE_URL = DEFAULT_COURSES[0].url;
+
+export function mergeCourses(existing: CourseOption[] = [], incoming: CourseOption[] = []): CourseOption[] {
+  const byId = new Map<string, CourseOption>();
+  for (const item of [...DEFAULT_COURSES, ...existing, ...incoming]) {
+    if (!item || !item.url || !item.name) continue;
+    const key = String(item.id || item.url).trim();
+    if (!key) continue;
+    byId.set(key, {
+      id: String(item.id || key).trim(),
+      name: item.name.trim(),
+      url: item.url.trim()
+    });
+  }
+  return Array.from(byId.values());
+}
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const STATE_FILE = path.join(DATA_DIR, 'state.json');
@@ -14,7 +41,8 @@ const MAX_LOGS = 250;
 export function createInitialState(): DashboardState {
   return {
     courseUrl: DEFAULT_COURSE_URL,
-    courseName: 'Spoken English',
+    courseName: 'SPOKEN ENGLISH',
+    courses: [...DEFAULT_COURSES],
     engineStatus: 'IDLE',
     browserStatus: 'DISCONNECTED',
     loginStatus: 'UNKNOWN',
@@ -95,6 +123,7 @@ export class LocalStorage {
             : 'Idle — ready to connect',
         videos: Array.isArray(parsed.videos) ? parsed.videos : [],
         assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
+        courses: mergeCourses(Array.isArray(parsed.courses) ? parsed.courses : []),
         logs: Array.isArray(parsed.logs) ? parsed.logs.slice(-MAX_LOGS) : [],
         updatedAt: new Date().toISOString()
       };

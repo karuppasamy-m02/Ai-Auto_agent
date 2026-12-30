@@ -4,6 +4,7 @@ import type {
   AssessmentItem,
   AssessmentOption,
   AssessmentStatus,
+  CourseOption,
   McqQuestion,
   VideoItem,
   VideoStatus
@@ -125,16 +126,37 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]);
 }
 
+function parseCourseMeta(courseUrl: string): { id: string; name: string } {
+  try {
+    const decoded = decodeURIComponent(courseUrl);
+    const match = decoded.match(/#mcs\|([^|]+)\|(.+)$/i);
+    if (match) {
+      return { id: match[1].trim(), name: match[2].trim() };
+    }
+  } catch {
+    // Fallback below
+  }
+  return { id: '51', name: 'SPOKEN ENGLISH' };
+}
+
 export async function openCourse(page: Page, courseUrl: string): Promise<void> {
+  const { id: courseId, name: courseName } = parseCourseMeta(courseUrl);
   const currentUrl = page.url();
-  if (!currentUrl.startsWith('https://app.agamlms.in')) {
-    await page.goto(courseUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  } else if (!currentUrl.includes('mcs%7C51') && !currentUrl.includes('mcs|51')) {
+  const decodedCurrent = (() => {
+    try {
+      return decodeURIComponent(currentUrl);
+    } catch {
+      return currentUrl;
+    }
+  })();
+
+  const onTargetCourse = decodedCurrent.toLowerCase().includes(`#mcs|${courseId.toLowerCase()}|`);
+  if (!currentUrl.startsWith('https://app.agamlms.in') || !onTargetCourse) {
     await page.goto(courseUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   }
 
   // Give SPA hash routing a brief moment to hydrate (avoid slow networkidle on YouTube streams)
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1500);
 
   // Check if AGAM Course Structure (div.card.cs) is already visible
   const hasCourseStructure = await withTimeout(
@@ -144,10 +166,10 @@ export async function openCourse(page: Page, courseUrl: string): Promise<void> {
   );
 
   if (!hasCourseStructure) {
-    // Try clicking the "SPOKEN ENGLISH" card on My Courses
+    const nameRegex = new RegExp(`^${courseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
     const courseLink = page
       .locator('a.card-name-element, a, button')
-      .filter({ hasText: /^SPOKEN ENGLISH$/i })
+      .filter({ hasText: nameRegex })
       .first();
     if ((await courseLink.count()) > 0) {
       await courseLink.click().catch(() => {});
@@ -1156,4 +1178,75 @@ export async function scanAssessmentQuestions(
   }
 
   return updated;
+}
+
+export async function scanEnrolledCourses(page: Page): Promise<CourseOption[]> {
+  try {
+    const found = await withTimeout(
+      page.evaluate(() => {
+        const clean = (s: string | null | undefined) => (s || '').replace(/\s+/g, ' ').trim();
+        const results: Array<{ id: string; name: string; url: string }> = [];
+        const seen = new Set<string>();
+
+        const addCourse = (id: string, name: string, rawHref?: string) => {
+          const cleanId = clean(id);
+          const cleanName = clean(name);
+          if (!cleanId || !cleanName || seen.has(cleanId)) return;
+          seen.add(cleanId);
+          const encodedHash = `#mcs%7C${encodeURIComponent(cleanId)}%7C${encodeURIComponent(cleanName)}`;
+          const url =
+            rawHref && rawHref.startsWith('https://app.agamlms.in/lms/student/#mcs')
+              ? rawHref
+              : `https://app.agamlms.in/lms/student/${encodedHash}`;
+          results.push({ id: cleanId, name: cleanName, url });
+        };
+
+        // 1. Scan anchor links pointing to #mcs|<id>|<name>
+        const anchors = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="#mcs"]'));
+        for (const a of anchors) {
+          const href = a.getAttribute('href') || a.href || '';
+          let decoded = href;
+          try {
+            decoded = decodeURIComponent(href);
+          } catch {
+            // keep raw
+          }
+          const match = decoded.match(/#mcs\|([^|]+)\|([^#?]+)/i);
+          if (match) {
+            addCourse(match[1], match[2], a.href);
+          }
+        }
+
+        // 2. Scan elements with onclick/data attributes referencing mcs|<id>|<name>
+        const interactive = Array.from(
+          document.querySelectorAll<HTMLElement>('[onclick*="mcs"], [data-url*="mcs"], [data-href*="mcs"]')
+        );
+        for (const el of interactive) {
+          const blob = [
+            el.getAttribute('onclick') || '',
+            el.getAttribute('data-url') || '',
+            el.getAttribute('data-href') || ''
+          ].join(' ');
+          let decoded = blob;
+          try {
+            decoded = decodeURIComponent(blob);
+          } catch {
+            // keep raw
+          }
+          const match = decoded.match(/#?mcs\|([^|'"\\)]+)\|([^|'"\\)#?]+)/i);
+          if (match) {
+            addCourse(match[1], match[2]);
+          }
+        }
+
+        return results;
+      }),
+      5000,
+      []
+    );
+
+    return found;
+  } catch {
+    return [];
+  }
 }

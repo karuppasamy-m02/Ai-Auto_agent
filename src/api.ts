@@ -19,7 +19,7 @@ export const api = {
     return (await res.json()) as DashboardSnapshot;
   },
   start: () => postJson<DashboardSnapshot>('/api/control/start'),
-  startMulti: (tabs = 4) => postJson<DashboardSnapshot>('/api/control/start-multi', { tabs }),
+  startMulti: (tabs = 10) => postJson<DashboardSnapshot>('/api/control/start-multi', { tabs }),
   pause: () => postJson<DashboardSnapshot>('/api/control/pause'),
   resume: () => postJson<DashboardSnapshot>('/api/control/resume'),
   stop: () => postJson<DashboardSnapshot>('/api/control/stop'),
@@ -27,7 +27,12 @@ export const api = {
     postJson<DashboardSnapshot>('/api/assessments/answer', { questionId, optionId }),
   markReviewed: (questionId: string, reviewed: boolean) =>
     postJson<DashboardSnapshot>('/api/assessments/review', { questionId, reviewed }),
-  clearLogs: () => postJson<DashboardSnapshot>('/api/logs/clear')
+  clearLogs: () => postJson<DashboardSnapshot>('/api/logs/clear'),
+  switchCourse: (courseUrl: string, courseName?: string) =>
+    postJson<DashboardSnapshot>('/api/course/switch', { courseUrl, courseName }),
+  scanCourses: () => postJson<DashboardSnapshot>('/api/courses/scan'),
+  addCourse: (courseUrl: string, courseName?: string) =>
+    postJson<DashboardSnapshot>('/api/courses/add', { courseUrl, courseName })
 };
 
 export function connectLiveSocket(onSnapshot: (snap: DashboardSnapshot) => void): () => void {

@@ -86,9 +86,16 @@ export interface DashboardStats {
   questionsRequiringAnswer: number;
 }
 
+export interface CourseOption {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface DashboardState {
   courseUrl: string;
   courseName: string;
+  courses: CourseOption[];
   engineStatus: EngineStatus;
   browserStatus: BrowserStatus;
   loginStatus: LoginStatus;
